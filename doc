@@ -1,0 +1,211 @@
+# DaloRADIUS Web Management Setup Documentation
+
+ 📋 PREREQUISITES
+- Ubuntu 24.04 Server with FreeRADIUS already installed and working
+- MySQL/MariaDB database with FreeRADIUS schema
+- Apache2 web server
+- PHP 8.3
+
+ 🚀 INSTALLATION
+
+Step 1: Install Required Packages
+
+sudo apt update && sudo apt upgrade -y
+sudo apt install apache2 php php-mysql php-gd php-curl php-xml php-mbstring php-ldap mariadb-server mariadb-client -y
+
+# Step 2: Download DaloRADIUS
+
+cd /tmp
+wget https://github.com/lirantal/daloradius/archive/refs/tags/1.3.tar.gz
+tar -xzf 1.3.tar.gz
+sudo mv daloradius-1.3 /var/www/html/daloradius
+
+
+# Step 3: Set Permissions
+sudo chown -R www-data:www-data /var/www/html/daloradius
+sudo chmod -R 755 /var/www/html/daloradius
+
+
+
+
+ 🗄️ DATABASE CONFIGURATION
+
+# Step 4: Create Database and User
+sudo mysql -u root -p
+
+Run in MySQL:
+CREATE DATABASE radius;
+CREATE USER 'radius'@'localhost' IDENTIFIED BY 'radiuspassword123';
+GRANT ALL PRIVILEGES ON radius.* TO 'radius'@'localhost';
+FLUSH PRIVILEGES;
+EXIT;
+
+# Step 5: Import Database Schemas
+sudo mysql -u root -p radius < /var/www/html/daloradius/contrib/db/fr2-mysql-daloradius-and-freeradius.sql
+sudo mysql -u root -p radius < /var/www/html/daloradius/contrib/db/mysql-daloradius.sql
+
+ ⚙️ DALORADIUS CONFIGURATION
+# Step 6: Configure Database Connection
+sudo cp /var/www/html/daloradius/library/daloradius.conf.php.sample /var/www/html/daloradius/library/daloradius.conf.php
+sudo vi /var/www/html/daloradius/library/daloradius.conf.php
+
+Update these key values:
+php
+$configValues['CONFIG_DB_ENGINE'] = 'mysql';
+$configValues['CONFIG_DB_HOST'] = 'localhost';
+$configValues['CONFIG_DB_PORT'] = '3306';
+$configValues['CONFIG_DB_USER'] = 'radius';
+$configValues['CONFIG_DB_PASS'] = 'radiuspassword123';
+$configValues['CONFIG_DB_NAME'] = 'radius';
+
+
+# Step 7: Fix PEAR DB Compatibility (Ubuntu 24.04)
+Since PEAR DB is broken on Ubuntu 24.04, we use MySQLi instead.
+Edit opendb.php:
+sudo vi /var/www/html/daloradius/library/opendb.php
+
+Add PEAR DB constants at the top (after <?php):
+php
+// PEAR DB constants for compatibility
+if (!defined('DB_FETCHMODE_ASSOC')) define('DB_FETCHMODE_ASSOC', 1);
+if (!defined('DB_FETCHMODE_ORDERED')) define('DB_FETCHMODE_ORDERED', 2);
+if (!defined('PEAR_ERROR_RETURN')) define('PEAR_ERROR_RETURN', 1);
+if (!defined('PEAR_ERROR_PRINT')) define('PEAR_ERROR_PRINT', 2);
+if (!defined('PEAR_ERROR_DIE')) define('PEAR_ERROR_DIE', 3);
+
+
+Replace PEAR DB connection (lines 70-80) with MySQLi:
+php
+// Modern MySQLi connection
+$dbSocket = new mysqli($mydbHost, $mydbUser, $mydbPass, $mydbName, $mydbPort);
+if ($dbSocket->connect_error) {
+    die("DB Error: " . $dbSocket->connect_error);
+}
+
+$dbSocket->query("SET SESSION sql_mode = '';");
+
+ 🔒 WEB SECURITY
+
+# Step 8: Password Protect Web Interface
+sudo htpasswd -c /etc/apache2/.htpasswd admin
+# Enter password: adminpassword123
+
+# Step 9: Create .htaccess File
+sudo vi /var/www/html/daloradius/.htaccess
+
+Add:
+apache
+AuthType Basic
+AuthName "Restricted Access"
+AuthUserFile /etc/apache2/.htpasswd
+Require valid-user
+
+ 🔧 REQUIRED DIRECTORIES
+# Step 10: Create Log Directory
+sudo mkdir -p /var/www/html/daloradius/var/log
+sudo chown www-data:www-data /var/www/html/daloradius/var/log
+sudo chmod 755 /var/www/html/daloradius/var/log
+
+ 🚀 FINAL SETUP
+# Step 11: Enable Apache Modules
+sudo a2enmod rewrite
+sudo systemctl restart apache2
+
+
+# Step 12: Create Admin User
+sudo mysql -u root -p radius
+
+Run in MySQL:
+sql
+INSERT INTO operators (username, password) VALUES ('administrator', MD5('radius'));
+EXIT;
+
+ 🎯 ACCESS DALORADIUS
+# URLs:
+- Main Interface: `http://your-server-ip/daloradius/login.php`
+# Login Credentials:
+1. First Authentication (Apache): 
+   - Username: `admin`
+   - Password: `adminpassword123`
+2. DaloRADIUS Login:
+   - Username: `administrator`
+   - Password: `radius`
+
+ 📊 USING DALORADIUS
+# Managing Users:
+1. Go to Management → Users
+2. Click New User
+3. Fill in username and password
+4. Click Apply
+
+# Managing Clients (NAS):
+1. Go to Management → NAS
+2. Click New NAS
+3. Fill in:
+   - NAS Name: IP address (e.g., 192.168.88.111)
+   - Short Name: Friendly name
+   - Type: other
+   - Secret: Client secret
+4. Click Apply
+
+# Viewing Reports:
+- Reports → Connection Reports: See who connected and when
+- Reports → Online Users: See currently connected users
+- Reports → Statistics: View server statistics
+
+ 🛠️ TROUBLESHOOTING
+
+# Common PEAR DB Fixes:
+As you encounter PEAR DB errors, fix them individually:
+Error: Call to undefined method mysqli::escapeSimple()
+php
+// Replace:
+$dbSocket->escapeSimple($string);
+// With:
+$dbSocket->real_escape_string($string);
+
+Error: Call to undefined method mysqli_result::fetchRow()
+php
+// Replace:
+$row = $res->fetchRow(DB_FETCHMODE_ASSOC);
+// With:
+$row = $res->fetch_assoc();
+
+Error: Call to undefined method mysqli::disconnect()
+php
+// Replace:
+$dbSocket->disconnect();
+// With:
+$dbSocket->close();
+
+# Check Logs:
+sudo tail -f /var/log/apache2/error.log
+# Verify Database:
+
+sudo mysql -u radius -pradiuspassword123 radius -e "SHOW TABLES;"
+ ✅ VERIFICATION CHECKLIST
+
+- [ ] DaloRADIUS accessible via web browser
+- [ ] Can login with administrator/radius
+- [ ] Can add new users via web interface
+- [ ] Can add new NAS clients via web interface
+- [ ] FreeRADIUS authentication works with web-added users
+- [ ] Reports show connection history
+
+ 📝 PASSWORDS TO REMEMBER
+- MySQL root: [your-root-password]
+- MySQL radius user: radiuspassword123
+- Web protection: admin / adminpassword123
+- DaloRADIUS admin: administrator / radius
+
+ 🎉 COMPLETION
+
+Your FreeRADIUS + DaloRADIUS setup is now complete! You have a fully functional web-based RADIUS management system that eliminates the need for manual configuration file editing.
+Benefits:
+- ✅ Web-based user management
+- ✅ Graphical interface for all operations
+- ✅ Real-time monitoring and reporting
+- ✅ No command line needed for daily tasks
+- ✅ Enterprise-grade WiFi management at zero cost
+
+This documentation covers the complete setup from installation to production use. Save this for future reference and troubleshooting!
